@@ -2,7 +2,7 @@
 
 **Query Delta Lake tables on Azure Storage from your local machine — no Spark, no admin rights, no Databricks required.**
 
-Use MFA to securely authenticate with Azure, then browse your storage accounts and query Delta tables with SQL or Python.
+Authenticate with MFA, browse your storage accounts interactively, and explore Delta tables with SQL, Python, searchable tables, and drag-and-drop visual charts.
 
 ---
 
@@ -10,12 +10,15 @@ Use MFA to securely authenticate with Azure, then browse your storage accounts a
 
 | Feature | Details |
 |---|---|
-| 🔐 MFA Login | Browser-based Azure MFA via `azure-identity` |
-| 🗂️ Guided Picker | Interactive subscription → storage account → container selection |
-| 🦆 SQL Queries | Full SQL over Delta tables using DuckDB (no JVM) |
+| 🔐 MFA Login | Browser-based Azure MFA — no service principal or storage key needed |
+| 🧠 Token Cache | After first login, tokens are cached in Windows Credential Manager — no repeated MFA prompts |
+| 🗂️ Smart Pickers | Interactive subscription → storage account → container selection with last-used memory |
+| 🦆 SQL Queries | Full SQL over Delta tables using DuckDB (no JVM, no Spark) |
 | 🔮 Delta Operations | `describe()`, `history()`, time travel by version or timestamp |
-| 📓 Notebooks | Pre-built JupyterLab notebooks for every use case |
-| 🚫 No Admin | Everything runs in a local Python `venv` — no admin rights needed |
+| 📊 Interactive Tables | Searchable, filterable, sortable, paginated tables via `itables` |
+| 🦅 Visual Explorer | Tableau-style drag-and-drop charts via `pygwalker` (lazy DuckDB connector for big data) |
+| 🔒 Read-Only Mode | Default read-only flag prevents accidental writes — easy toggle |
+| 🚫 No Admin | Everything runs in a local Python `venv` — no system installs needed |
 
 ---
 
@@ -23,76 +26,71 @@ Use MFA to securely authenticate with Azure, then browse your storage accounts a
 
 ### Prerequisites
 
-- **Python 3.9+** installed (no admin needed)
-  - If not installed: open a terminal and run `winget install Python.Python.3.11`
-- **Internet access** to Azure (for auth + storage)
+- **Python 3.9+** must be installed (no admin rights needed to install Python 3.11+)
+  ```
+  winget install Python.Python.3.11
+  ```
+- **Internet access** to Azure (for MFA and storage)
 
-### Installation (one time)
+### Step 1 — Install (once)
 
-```bat
-# 1. Double-click OR run in terminal:
-setup.bat
-```
+Double-click **`setup.bat`** or run it in a terminal.
 
-This creates a `.venv` folder and installs all dependencies (~2-5 minutes).
+- Creates a `.venv` folder in the project directory (user-space, no admin)
+- Installs all dependencies from `requirements.txt`
+- Pre-downloads DuckDB extensions (`delta` + `azure`)
+- Window stays open and shows progress — safe to re-run after updates
 
-### Launch
+### Step 2 — Launch
 
-```bat
-launch.bat
-```
+Double-click **`launch.bat`**
 
-JupyterLab opens in your browser. Start with **`01_quickstart.ipynb`**.
+JupyterLab opens in your browser at the `notebooks/` folder.
 
 ---
 
 ## 📓 Notebooks
 
-| Notebook | Purpose |
-|---|---|
-| `01_quickstart.ipynb` | MFA login → pick storage → load first Delta table |
-| `02_sql_queries.ipynb` | SQL queries with DuckDB (SELECT, JOIN, GROUP BY, window functions) |
-| `03_delta_operations.ipynb` | DESCRIBE TABLE, DESCRIBE HISTORY, time travel |
+| # | Notebook | Purpose |
+|---|---|---|
+| 01 | `01_quickstart.ipynb` | MFA login → pick subscription/account/container → load first Delta table |
+| 02 | `02_sql_queries.ipynb` | SQL queries with DuckDB — SELECT, JOIN, GROUP BY, window functions, export results |
+| 03 | `03_delta_operations.ipynb` | DESCRIBE TABLE, DESCRIBE HISTORY, time travel by version or timestamp |
+| 04 | `04_interactive_explorer.ipynb` | Interactive tables (`itables`) + drag-and-drop visual explorer (`pygwalker`) |
 
 ---
 
-## 🐍 Python API
+## 🔐 Authentication
+
+### First login
+
+A browser window opens for MFA. Sign in with your Azure account.
 
 ```python
-from localspark import AzureAuthenticator, DeltaExplorer, DuckDBEngine
-
-# 1. Login with MFA (opens browser)
+from localspark import AzureAuthenticator
 auth = AzureAuthenticator().login()
-auth.pick_subscription()
-account = auth.pick_storage_account()
-container = auth.pick_container(account)
-
-# 2. Build path and get credentials
-path = auth.build_path(account, container, "silver/orders")
-opts = auth.get_storage_options(account)
-
-# 3. DESCRIBE TABLE
-explorer = DeltaExplorer(path, opts)
-explorer.describe()
-
-# 4. DESCRIBE HISTORY
-explorer.history()
-
-# 5. Time travel
-explorer.read_version(0).to_pandas()
-explorer.read_as_of("2024-01-01").to_pandas()
-
-# 6. SQL with DuckDB
-db = DuckDBEngine(opts)
-db.register_table("orders", path)
-db.sql("SELECT status, COUNT(*) FROM orders GROUP BY status")
+# 🌐 Opening browser for MFA login...
+# ✅ Login successful!
 ```
 
----
+### Subsequent logins (same machine)
 
-## ⚙️ Optional Configuration
+The token is cached in Windows Credential Manager. No MFA prompt until the token genuinely expires (typically 24 hours–7 days, depending on your org's Conditional Access policy).
 
-If your organisation uses a custom Entra app registration (e.g. due to Conditional Access policies), create a `localspark_config.json` file in the project root:
+```python
+auth = AzureAuthenticator().login()
+# ✅ Authenticated successfully (token from cache — no MFA needed).
+```
+
+### Device code flow (no browser / headless)
+
+```python
+auth = AzureAuthenticator(use_device_code=True).login()
+```
+
+### Custom app registration (if required by Conditional Access)
+
+Create `localspark_config.json` (copy from `localspark_config.json.template`):
 
 ```json
 {
@@ -101,18 +99,178 @@ If your organisation uses a custom Entra app registration (e.g. due to Condition
 }
 ```
 
-Then use as normal — the config is picked up automatically.
+This file is gitignored — never committed.
 
 ---
 
-## 🔄 Token Expiry
+## 🗂️ Interactive Pickers
 
-Azure tokens expire after ~1 hour. If you see an authentication error mid-session:
+After login, use the guided pickers to select your Azure resources.
+The **last-used selection** is remembered and shown as the default — just press Enter to reuse.
 
 ```python
-# In your notebook, run:
+auth.pick_subscription()
+# 📋 Available Subscriptions:
+#   [1] Fairlens
+#   [2] DMO Subscription  ◀ last used
+# Enter number (or press Enter to reuse 'DMO Subscription'):
+
+account_name = auth.pick_storage_account()
+container    = auth.pick_container(account_name)
+```
+
+### Force a fresh selection (ignore last-used)
+
+```python
+auth.pick_subscription(fresh=True)
+auth.pick_storage_account(fresh=True)
+auth.pick_container(account_name, fresh=True)
+```
+
+### Set programmatically (skip prompts)
+
+```python
+auth.set_subscription("your-subscription-id")
+```
+
+---
+
+## 🔮 Delta Operations
+
+```python
+from localspark import DeltaExplorer
+
+path = auth.build_path(account_name, container, "path/to/your/table")
+opts = auth.get_storage_options(account_name)   # read_only=True by default
+
+explorer = DeltaExplorer(path, opts)
+print(explorer)
+# DeltaExplorer(
+#   path='abfss://...',
+#   version=872,
+#   mode=🔒 READ-ONLY,
+#   columns=[...]
+# )
+```
+
+### DESCRIBE TABLE EXTENDED
+
+```python
+explorer.describe()
+# Returns a DataFrame with columns, types, nullable, partition info,
+# table metadata, current version, and Delta protocol versions
+```
+
+### DESCRIBE HISTORY
+
+```python
+explorer.history(limit=20)
+# Returns version, timestamp, operation, operationParameters,
+# operationMetrics, userName for each commit
+```
+
+### Time Travel
+
+```python
+# By version number
+explorer.read_version(5).to_pandas()
+
+# By timestamp
+explorer.read_as_of("2024-01-01").to_pandas()
+explorer.read_as_of("2024-06-15T12:00:00").to_pandas()
+```
+
+### Read-Only Mode
+
+Tables are **read-only by default** — a safeguard against accidental writes.
+
+```python
+# Default (read-only) — safe for all users
+opts = auth.get_storage_options(account_name)
+
+# Explicitly enable writes (advanced use)
+opts_rw = auth.get_storage_options(account_name, read_only=False)
+```
+
+---
+
+## 🦆 SQL Queries (DuckDB)
+
+```python
+from localspark import DuckDBEngine
+
+db = DuckDBEngine(opts)
+db.register_table("orders", auth.build_path(account_name, container, "path/to/orders"))
+db.register_table("customers", auth.build_path(account_name, container, "path/to/customers"))
+
+# Run any SQL
+db.sql("SELECT status, COUNT(*) FROM orders GROUP BY status")
+
+# Shorthand access
+db["orders"].head(10)
+db["orders"].count()
+db["orders"].schema()
+```
+
+### Token Refresh (long sessions)
+
+Azure tokens expire after ~1 hour of inactivity. If you get an auth error:
+
+```python
 fresh_opts = auth.get_storage_options(account_name)
 db.refresh_token(fresh_opts)
+# ✅ Token refreshed and all tables re-registered.
+```
+
+---
+
+## 📊 Interactive Tables (itables)
+
+Searchable, sortable, paginated tables — safe for large datasets.
+
+```python
+from itables import show
+df = db.sql("SELECT * FROM orders")
+show(df, buttons=["csv", "excel"])
+```
+
+---
+
+## 🦅 Visual Explorer (pygwalker)
+
+Drag-and-drop charts like Tableau or Power BI, directly in the notebook.
+
+```python
+import pygwalker as pyg
+
+# Small/medium tables: load to pandas first
+pyg.walk(db.sql("SELECT * FROM orders"))
+
+# Large tables: pass DuckDB relation directly (lazy — only loads what each chart needs)
+pyg.walk(db._con.sql("SELECT * FROM orders"))
+```
+
+---
+
+## 💡 Big Data Patterns
+
+```python
+# 1. Aggregate before loading — always fast
+db.sql("SELECT status, COUNT(*) FROM orders GROUP BY status")
+
+# 2. Random sample for exploration
+db.sql("SELECT * FROM orders USING SAMPLE 10000")
+
+# 3. Filter first, then show
+filtered = db.sql("SELECT * FROM orders WHERE status = 'Active'")
+show(filtered)
+
+# 4. Chunked export for very large results
+import pandas as pd
+CHUNK = 100_000
+total = db.sql("SELECT COUNT(*) AS n FROM orders").iloc[0]["n"]
+chunks = [db.sql(f"SELECT * FROM orders LIMIT {CHUNK} OFFSET {i}") for i in range(0, total, CHUNK)]
+pd.concat(chunks).to_parquet("exports/orders.parquet", index=False)
 ```
 
 ---
@@ -121,30 +279,42 @@ db.refresh_token(fresh_opts)
 
 ```
 LocalSpark/
-├── setup.bat              # One-click installer
-├── launch.bat             # Start JupyterLab
-├── requirements.txt       # Python dependencies
-├── localspark_config.json # (optional) custom app registration
+├── setup.bat                        ← One-click installer (double-click to run)
+├── launch.bat                       ← Start JupyterLab
+├── requirements.txt                 ← Python dependencies
+├── README.md                        ← This file
+├── localspark_config.json.template  ← Copy & rename to add custom app registration
+├── .gitignore                       ← Excludes venv, session, secrets, exports
+├── exports/                         ← Query results saved here (gitignored)
 ├── localspark/
-│   ├── __init__.py        # Public API
-│   ├── auth.py            # Azure MFA auth + pickers
-│   ├── delta_explorer.py  # Delta table operations
-│   └── duckdb_engine.py   # SQL engine
-├── notebooks/
-│   ├── 01_quickstart.ipynb
-│   ├── 02_sql_queries.ipynb
-│   └── 03_delta_operations.ipynb
-└── exports/               # Output folder for saved results
+│   ├── __init__.py                  ← Public API
+│   ├── auth.py                      ← MFA login, pickers, token cache, session memory
+│   ├── delta_explorer.py            ← describe(), history(), time travel
+│   └── duckdb_engine.py             ← SQL engine over Delta tables
+└── notebooks/
+    ├── 01_quickstart.ipynb          ← Start here
+    ├── 02_sql_queries.ipynb         ← SQL with DuckDB
+    ├── 03_delta_operations.ipynb    ← DESCRIBE TABLE, HISTORY, time travel
+    └── 04_interactive_explorer.ipynb← itables + pygwalker visual explorer
 ```
 
 ---
 
-## 🔒 Security Notes
+## 🔒 Security & Privacy
 
-- Credentials are **never stored on disk** — tokens are held in memory only.
-- The MFA flow uses `InteractiveBrowserCredential` — the same mechanism as the Azure Portal.
-- No service principal or storage account key is required.
-- Your Azure RBAC permissions apply — users only see data they are authorised to access.
+- **Credentials never stored on disk** — MFA tokens live in Windows Credential Manager only
+- **No service principal or storage key required** — uses your own Azure identity
+- **Read-only by default** — `get_storage_options()` sets `read_only=True` unless overridden
+- **Your RBAC permissions apply** — users only see data they are authorised to access
+- **gitignored runtime files:**
+
+| File | Contains |
+|---|---|
+| `localspark_session.json` | Last-used subscription / account / container |
+| `localspark_config.json` | Optional client_id / tenant_id |
+| `pygwalker_state.json` | Saved chart layouts |
+| `exports/` | Query result files |
+| `.venv/` | Installed packages |
 
 ---
 
@@ -152,11 +322,13 @@ LocalSpark/
 
 | Package | Purpose |
 |---|---|
-| `deltalake` | Read/write Delta tables (Rust-based, no JVM) |
-| `duckdb` | In-process SQL engine with Delta + Azure extensions |
-| `azure-identity` | MFA authentication |
+| `deltalake` | Read Delta tables (Rust-based, no JVM) |
+| `duckdb` | In-process SQL with Delta + Azure extensions |
+| `azure-identity` | MFA authentication + token caching |
+| `azure-mgmt-subscription` | List Azure subscriptions |
 | `azure-mgmt-storage` | List storage accounts |
-| `azure-mgmt-resource` | List subscriptions |
 | `azure-storage-blob` | List containers |
 | `pandas` / `pyarrow` | Data handling |
-| `jupyterlab` | Interactive notebook environment |
+| `jupyterlab` | Notebook environment |
+| `itables` | Interactive searchable/filterable tables |
+| `pygwalker` | Visual explorer (Tableau-style charts) |
