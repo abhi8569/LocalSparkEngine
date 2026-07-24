@@ -34,6 +34,11 @@ Quick start::
 from localspark.auth import AzureAuthenticator
 from localspark.delta_explorer import DeltaExplorer
 from localspark.duckdb_engine import DuckDBEngine
+from localspark.display import show_table, setup_itables
+try:
+    from localspark.ui import LocalSparkUI
+except ImportError:
+    LocalSparkUI = None
 
 __version__ = "1.0.0"
-__all__ = ["AzureAuthenticator", "DeltaExplorer", "DuckDBEngine"]
+__all__ = ["AzureAuthenticator", "DeltaExplorer", "DuckDBEngine", "LocalSparkUI", "show_table", "setup_itables"]
