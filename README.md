@@ -53,11 +53,8 @@ JupyterLab opens in your browser at the `notebooks/` folder.
 
 | # | Notebook | Purpose |
 |---|---|---|
-| 01 | `01_quickstart.ipynb` | MFA login → pick subscription/account/container → load first Delta table |
-| 02 | `02_sql_queries.ipynb` | SQL queries with DuckDB — SELECT, JOIN, GROUP BY, window functions, export results |
-| 03 | `03_delta_operations.ipynb` | DESCRIBE TABLE, DESCRIBE HISTORY, time travel by version or timestamp |
-| 04 | `04_interactive_explorer.ipynb` | Interactive tables (`itables`) + drag-and-drop visual explorer (`pygwalker`) |
-| 05 | `05_table_browser.ipynb` | Auto-discover Delta & Parquet tables, list anytime, pick or enter manual path |
+| 01 | `01_table_browser.ipynb` | Interactive card UI (`LocalSparkUI`), directory browsing, read-only query & multi-table JOIN sample cell |
+| 02 | `02_exploratory_data_analysis.ipynb` | Extensive Read-Only Exploratory Data Analysis (EDA): Delta history, missing value audit, summary stats, outliers & pygwalker charts |
 
 ---
 
@@ -102,9 +99,27 @@ Create `localspark_config.json` (copy from `localspark_config.json.template`):
 
 This file is gitignored — never committed.
 
+## 🎨 Compact Interactive Jupyter UI (`LocalSparkUI`)
+
+Instead of running sequential CLI text prompts that flood notebook outputs, launch the compact **`LocalSparkUI`** card widget in JupyterLab:
+
+```python
+from localspark import AzureAuthenticator, LocalSparkUI
+
+auth = AzureAuthenticator().login()
+
+# Launch in-place interactive workspace card
+ui = LocalSparkUI(auth)
+ui.show()
+
+# Access selected paths & storage options in subsequent cells
+delta_path   = ui.delta_path
+storage_opts = ui.storage_options
+```
+
 ---
 
-## 🗂️ Interactive Pickers
+## 🗂️ Interactive Command-Line Pickers
 
 After login, use the guided pickers to select your Azure resources.
 The **last-used selection** is remembered and shown as the default — just press Enter to reuse.
@@ -241,14 +256,15 @@ db.refresh_token(fresh_opts)
 
 ---
 
-## 📊 Interactive Tables (itables)
+## 📊 Preconfigured Interactive Tables (`show_table`)
 
-Searchable, sortable, paginated tables — safe for large datasets.
+Searchable, sortable, paginated tables powered by `itables` with optimized LocalSpark defaults (`maxBytes=0`, `pageLength=25`, `style='table-layout:auto; width:100%'`, `layout={"topStart": "search", "topEnd": None}`).
 
 ```python
-from itables import show
+from localspark import show_table
+
 df = db.sql("SELECT * FROM orders")
-show(df, buttons=["csv", "excel"])
+show_table(df, caption="silver/orders")
 ```
 
 ---
