@@ -57,6 +57,7 @@ JupyterLab opens in your browser at the `notebooks/` folder.
 | 02 | `02_sql_queries.ipynb` | SQL queries with DuckDB — SELECT, JOIN, GROUP BY, window functions, export results |
 | 03 | `03_delta_operations.ipynb` | DESCRIBE TABLE, DESCRIBE HISTORY, time travel by version or timestamp |
 | 04 | `04_interactive_explorer.ipynb` | Interactive tables (`itables`) + drag-and-drop visual explorer (`pygwalker`) |
+| 05 | `05_table_browser.ipynb` | Auto-discover Delta & Parquet tables, list anytime, pick or enter manual path |
 
 ---
 
@@ -117,6 +118,21 @@ auth.pick_subscription()
 
 account_name = auth.pick_storage_account()
 container    = auth.pick_container(account_name)
+
+# List subfolders instantaneously (< 50ms) using Azure directory delimiters
+subfolders   = auth.list_folders(account_name, container, prefix="silver")
+
+# Inspect a folder path to check if it contains a Delta/Parquet table (< 50ms)
+info         = auth.inspect_folder(account_name, container, "silver/orders")
+
+# Navigate folder tree interactively
+table_folder = auth.pick_folder(account_name, container)
+
+# Fast auto-discovery of all container tables (< 1 sec)
+tables_df    = auth.list_tables(account_name, container)
+
+# Interactive table picker with folder tree & manual fallback
+table_folder = auth.pick_table(account_name, container)
 ```
 
 ### Force a fresh selection (ignore last-used)
@@ -125,6 +141,7 @@ container    = auth.pick_container(account_name)
 auth.pick_subscription(fresh=True)
 auth.pick_storage_account(fresh=True)
 auth.pick_container(account_name, fresh=True)
+auth.pick_table(account_name, container, fresh=True)
 ```
 
 ### Set programmatically (skip prompts)

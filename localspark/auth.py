@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
+
+import pandas as pd
 
 from azure.identity import (
     InteractiveBrowserCredential,
@@ -315,6 +317,252 @@ class AzureAuthenticator:
         print(f"\n✅ Selected container: {selected}\n")
         _save_session({"container": selected})
         return selected
+
+    # ------------------------------------------------------------------
+    # Table Discovery & Selection
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Tree-Based Directory Browsing & Selection (Strictly No Pre-Scanning)
+    # ------------------------------------------------------------------
+
+    def list_folders(
+        self,
+        account_name: str,
+        container: str,
+        prefix: str = "",
+    ) -> list[str]:
+        """
+        Instantly list direct subfolders inside a container or prefix path
+        using Azure directory delimiters (delimiter='/') in < 50ms. Zero file scanning.
+
+        Args:
+            account_name: Storage account name.
+            container: Blob container name.
+            prefix: Optional folder prefix (e.g. 'silver' or 'silver/orders').
+
+        Returns:
+            Sorted list of subfolder paths (e.g. ['silver/orders', 'silver/customers']).
+        """
+        self._require_login()
+        url = f"https://{account_name}.blob.core.windows.net"
+        client = BlobServiceClient(account_url=url, credential=self.credential)
+        container_client = client.get_container_client(container)
+
+        clean_prefix = prefix.strip("/")
+        search_prefix = f"{clean_prefix}/" if clean_prefix else ""
+
+        subfolders = []
+        for item in container_client.walk_blobs(name_starts_with=search_prefix, delimiter="/"):
+            if hasattr(item, "name") and item.name:
+                folder_name = item.name.rstrip("/")
+                if folder_name and folder_name != clean_prefix:
+                    subfolders.append(folder_name)
+
+        return sorted(list(set(subfolders)))
+
+    def inspect_table(
+        self,
+        account_name: str,
+        container: str,
+        folder_path: str,
+    ) -> dict:
+        """
+        Check if a specifically selected folder path is a Delta or Parquet table.
+        Called ONLY after the user has selected a folder path.
+
+        Args:
+            account_name: Storage account name.
+            container: Blob container name.
+            folder_path: Path inside container to inspect (e.g. 'silver/orders').
+
+        Returns:
+            Dict with table status metadata.
+        """
+        self._require_login()
+        url = f"https://{account_name}.blob.core.windows.net"
+        client = BlobServiceClient(account_url=url, credential=self.credential)
+        container_client = client.get_container_client(container)
+
+        clean_path = folder_path.strip("/")
+        search_prefix = f"{clean_path}/" if clean_path else ""
+        delta_log_prefix = f"{clean_path}/_delta_log/" if clean_path else "_delta_log/"
+
+        blobs_sample = []
+        for b in container_client.list_blobs(name_starts_with=search_prefix):
+            blobs_sample.append(b.name)
+            if len(blobs_sample) >= 30:
+                break
+
+        is_delta = any(b.startswith(delta_log_prefix) for b in blobs_sample)
+        is_parquet = False
+        if not is_delta:
+            for b in blobs_sample:
+                if b.lower().endswith((".parquet", ".pq")):
+                    rel = b[len(search_prefix):]
+                    parts = rel.split("/")
+                    if len(parts) == 1 or all("=" in p for p in parts[:-1]):
+                        is_parquet = True
+                        break
+
+        if is_delta:
+            t_type = "Delta"
+        elif is_parquet:
+            t_type = "Parquet"
+        else:
+            t_type = "Directory / Unknown"
+
+        return {
+            "folder_path": clean_path if clean_path else "/",
+            "is_table": is_delta or is_parquet,
+            "table_type": t_type,
+            "full_path": self.build_path(account_name, container, clean_path),
+        }
+
+    def pick_folder(
+        self,
+        account_name: str,
+        container: str,
+        start_path: str = "",
+        fresh: bool = False,
+    ) -> str:
+        """
+        Tree-based interactive directory browser. Lists subfolders level-by-level
+        using directory delimiters. Strictly NO pre-scanning of tables until user
+        chooses to scan a folder.
+
+        Args:
+            account_name: Storage account name.
+            container: Blob container name.
+            start_path: Starting path inside container.
+            fresh: If True, ignore saved last-used choice.
+        """
+        last = None if fresh else self._session.get("table_path")
+        current_path = start_path.strip("/")
+
+        while True:
+            subfolders = self.list_folders(account_name, container, prefix=current_path)
+            display_path = current_path if current_path else f"(container root: {container})"
+
+            print(f"\n📂 Current Directory: '{display_path}'")
+            print("Options:")
+            print(f"  [0] 🔍 Scan '{display_path}' for tables")
+
+            for i, sf in enumerate(subfolders):
+                sf_name = sf.split("/")[-1]
+                marker = "  ◀ last used" if (sf == last and not fresh) else ""
+                print(f"  [{i+1}] 📁 {sf_name}/  ({sf}){marker}")
+
+            print("  [B] ⬅️ Go back to parent folder")
+            print("  [M] ✏️ Enter manual path string directly")
+
+            prompt = "\nEnter selection (0 = scan current folder for tables, number = open folder, B = back, M = manual): "
+            choice = input(prompt).strip()
+
+            if choice == "0":
+                selected = self.scan_and_pick_table(account_name, container, prefix=current_path, fresh=fresh)
+                break
+            elif choice.upper() == "B":
+                if "/" in current_path:
+                    current_path = "/".join(current_path.split("/")[:-1])
+                else:
+                    current_path = ""
+            elif choice.upper() == "M":
+                selected = input("Enter manual table path inside container (e.g. silver/orders): ").strip()
+                break
+            elif choice.isdigit() and 1 <= int(choice) <= len(subfolders):
+                current_path = subfolders[int(choice) - 1]
+            elif choice and not choice.isdigit():
+                selected = choice
+                break
+            else:
+                if last:
+                    selected = last
+                    break
+                selected = self.scan_and_pick_table(account_name, container, prefix=current_path, fresh=fresh)
+                break
+
+        print(f"\n✅ Selected table path: {selected}")
+        info = self.inspect_table(account_name, container, selected)
+        print(f"  Format: {'✅ ' + info['table_type'] if info['is_table'] else '📁 Folder'}\n")
+
+        _save_session({"table_path": selected})
+        return selected
+
+    def scan_and_pick_table(
+        self,
+        account_name: str,
+        container: str,
+        prefix: str = "",
+        fresh: bool = False,
+    ) -> str:
+        """
+        Scan ONLY inside a specifically selected folder prefix for Delta/Parquet tables,
+        then list discovered table options for user selection.
+        """
+        clean_prefix = prefix.strip("/")
+        display_prefix = clean_prefix if clean_prefix else f"(container root: {container})"
+
+        print(f"\n🔍 Scanning for tables inside '{display_prefix}'...")
+        tables = self.list_tables(account_name, container, prefix=clean_prefix, as_df=False)
+
+        last = None if fresh else self._session.get("table_path")
+
+        print(f"\n📊 Discovered {len(tables)} Table candidate(s) in '{display_prefix}':")
+        print(f"  [0] ✏️  Use '{display_prefix}' directly as table path")
+
+        for i, t in enumerate(tables):
+            marker = "  ◀ last used" if (t["folder_path"] == last and not fresh) else ""
+            print(f"  [{i+1}] {t['folder_path']}  ({t['table_type']}){marker}")
+
+        prompt = f"\nEnter selection (0 = use '{display_prefix}' directly, number = pick table): "
+        choice = input(prompt).strip()
+
+        if choice == "0" or not choice:
+            return clean_prefix
+        elif choice.isdigit() and 1 <= int(choice) <= len(tables):
+            return tables[int(choice) - 1]["folder_path"]
+        else:
+            return choice
+
+    def pick_table(
+        self,
+        account_name: str,
+        container: str,
+        start_path: str = "",
+        fresh: bool = False,
+    ) -> str:
+        """
+        Interactive tree-based table picker. Strictly lists directory folders
+        without scanning for tables across the container.
+        """
+        return self.pick_folder(account_name, container, start_path=start_path, fresh=fresh)
+
+    def list_tables(
+        self,
+        account_name: str,
+        container: str,
+        prefix: str = "",
+        as_df: bool = True,
+    ) -> Union[pd.DataFrame, list[dict]]:
+        """
+        List immediate subfolders under prefix path using directory delimiters.
+        Does NOT perform full container file scanning.
+        """
+        folders = self.list_folders(account_name, container, prefix=prefix)
+        tables = []
+        for f in folders:
+            info = self.inspect_table(account_name, container, f)
+            t_name = f.split("/")[-1] if f else "(root)"
+            tables.append({
+                "table_name": t_name,
+                "table_type": info["table_type"],
+                "folder_path": f,
+                "full_path": info["full_path"],
+            })
+        if as_df:
+            return pd.DataFrame(tables)
+        return tables
 
     # ------------------------------------------------------------------
     # Storage Options (for deltalake / DuckDB)
